@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>收益记账</title>
+<meta name="theme-color" content="#14532d">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="ledger-title">收益记账</div>
+    <div id="topbar-sub"></div>
+  </header>
+  <main id="view"><div class="loading">加载中…</div></main>
+  <nav id="tabbar" hidden>
+    <button data-tab="entry">记账</button>
+    <button data-tab="dashboard">看板</button>
+    <button data-tab="overview">总览</button>
+    <button data-tab="year">年度</button>
+    <button data-tab="settings">设置</button>
+  </nav>
+</div>
+<div id="toast" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
