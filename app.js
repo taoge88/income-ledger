@@ -141,7 +141,7 @@ function toast(msg) {
 }
 function setTitle() {
   $('#ledger-title').textContent = state.user ? state.ledgerName : '收益记账';
-  $('#topbar-sub').textContent = state.user ? state.user.email : '';
+  $('#topbar-sub').textContent = state.user ? state.user.email.replace(/^(.{2}).*(@.*)$/, '$1***$2') : '';
 }
 
 // ---------- 数据层 ----------
