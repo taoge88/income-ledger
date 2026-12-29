@@ -126,7 +126,8 @@ const configOk = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY
 const sb = configOk && window.supabase ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY) : null;
 
 const state = {
-  user: null, ledgerName: '李老师专属', accountNames: DEFAULT_ACCOUNTS.slice(),
+  user: null, profile: null, profiles: [],
+  ledgerName: '李老师专属', accountNames: DEFAULT_ACCOUNTS.slice(),
   days: [], byDate: {}, tab: 'entry',
   entryDate: todayStr(), dashMonth: todayStr().slice(0, 7),
   overviewYear: Number(todayStr().slice(0, 4)), yearYear: Number(todayStr().slice(0, 4)),
@@ -144,6 +145,27 @@ function setTitle() {
 }
 
 // ---------- 数据层 ----------
+// 查自己的审核资料；没有就建一条待审核申请（管理员的资料由 supabase-approval.sql 预置）
+async function ensureProfile() {
+  const { data, error } = await sb.from('profiles')
+    .select('user_id,email,approved,is_admin,created_at')
+    .eq('user_id', state.user.id).maybeSingle();
+  if (error) throw error;
+  if (data) { state.profile = data; return data; }
+  const ins = await sb.from('profiles')
+    .insert({ user_id: state.user.id, email: state.user.email, approved: false, is_admin: false })
+    .select('user_id,email,approved,is_admin,created_at').single();
+  if (ins.error) {
+    // 并发重复建时再查一次
+    const again = await sb.from('profiles')
+      .select('user_id,email,approved,is_admin,created_at')
+      .eq('user_id', state.user.id).maybeSingle();
+    if (again.data) { state.profile = again.data; return again.data; }
+    throw ins.error;
+  }
+  state.profile = ins.data;
+  return ins.data;
+}
 async function loadAll() {
   const [recRes, setRes] = await Promise.all([
     sb.from('records').select('date,amounts,note,total').order('date'),
@@ -201,7 +223,7 @@ function renderLogin(msg) {
     <div class="error" id="login-error">${esc(msg || '')}</div>
     <button class="btn btn-primary btn-block" id="btn-login">登录</button>
     <div class="btn-row"><button class="btn" id="btn-register">第一次用？注册账号</button></div>
-    <p class="hint" style="margin-top:10px">账号只用来保护你自己的账，手机电脑用同一个邮箱登录即可同步。</p>
+    <p class="hint" style="margin-top:10px">账号只用来保护你自己的账，手机电脑用同一个邮箱登录即可同步。新注册账号需要管理员审核通过后才能记账。</p>
   </div></div>`;
   const creds = () => ({ email: $('#login-email').value.trim(), password: $('#login-pass').value });
   const showErr = e => { $('#login-error').textContent = e; };
@@ -510,19 +532,114 @@ async function runImport() {
   } catch (e) { status.textContent = '导入失败：' + e.message; }
 }
 
+// ---------- 等待审核页 ----------
+function renderWaiting() {
+  $('#tabbar').hidden = true; setTitle();
+  $('#view').innerHTML = `<div class="login-wrap"><div class="card">
+    <div class="section-title">等待管理员审核</div>
+    <p class="hint">你的账号（${esc(state.user.email)}）已提交申请，管理员批准后就能开始记账。
+    批准前看不到也记不了任何账。</p>
+    <div class="btn-row">
+      <button class="btn btn-green" data-act="approval-refresh">刷新状态</button>
+      <button class="btn" data-act="logout">退出登录</button>
+    </div>
+  </div></div>`;
+}
+
+// ---------- 管理员审核页 ----------
+function fmtTime(s) {
+  const d = new Date(s);
+  return isNaN(d) ? '' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+async function loadProfiles() {
+  const { data, error } = await sb.from('profiles')
+    .select('user_id,email,approved,is_admin,created_at').order('created_at');
+  if (error) throw error;
+  state.profiles = data || [];
+}
+function profileRow(p, buttons) {
+  const isSelf = p.user_id === state.user.id;
+  return `<div class="admin-row">
+    <div class="admin-main">
+      <div class="row-title">${esc(p.email || '(无邮箱)')}${p.is_admin ? '（管理员）' : ''}${isSelf ? '（自己）' : ''}</div>
+      <div class="row-sub">注册于 ${esc(fmtTime(p.created_at))}</div>
+    </div>
+    <div class="admin-btns">${buttons}</div>
+  </div>`;
+}
+function renderAdmin() {
+  const pending = state.profiles.filter(p => !p.approved);
+  const approved = state.profiles.filter(p => p.approved);
+  $('#view').innerHTML = `
+    <div class="section-title">注册审核</div>
+    <div class="card"><div class="section-title">待审核（${pending.length}）</div>
+      ${pending.length ? pending.map(p => profileRow(p, `
+        <button class="btn btn-green" data-admin-act="approve" data-uid="${esc(p.user_id)}">批准</button>
+        <button class="btn" data-admin-act="reject" data-uid="${esc(p.user_id)}">拒绝</button>`)).join('')
+      : '<p class="hint">没有待审核的申请。</p>'}
+    </div>
+    <div class="card"><div class="section-title">已批准（${approved.length}）</div>
+      ${approved.length ? approved.map(p => profileRow(p,
+        p.user_id === state.user.id
+          ? '<span class="hint">不能停用自己</span>'
+          : `<button class="btn" data-admin-act="disable" data-uid="${esc(p.user_id)}">停用</button>`)).join('')
+      : '<p class="hint">还没有已批准的用户。</p>'}
+    </div>
+    <p class="hint">停用后对方登录只能看到等待审核页，已记的账保留，重新批准即可恢复。
+    拒绝会删掉对方的申请，对方再登录会重新提交申请。</p>`;
+}
+async function adminAction(act, uid) {
+  const target = state.profiles.find(p => p.user_id === uid);
+  const email = target ? target.email : '';
+  try {
+    if (act === 'approve') {
+      const { error } = await sb.from('profiles').update({ approved: true }).eq('user_id', uid);
+      if (error) throw error;
+      toast(`已批准 ${email}`);
+    } else if (act === 'disable') {
+      if (uid === state.user.id) return toast('不能停用自己');
+      if (!confirm(`停用 ${email}？对方将不能记账，已记的账保留。`)) return;
+      const { error } = await sb.from('profiles').update({ approved: false }).eq('user_id', uid);
+      if (error) throw error;
+      toast(`已停用 ${email}，可在待审核里重新批准`);
+    } else if (act === 'reject') {
+      if (!confirm(`拒绝 ${email} 的申请？对方再登录会重新提交申请。`)) return;
+      const { error } = await sb.from('profiles').delete().eq('user_id', uid);
+      if (error) throw error;
+      toast(`已拒绝 ${email}`);
+    }
+    await loadProfiles(); renderAdmin();
+  } catch (e) { toast('操作失败：' + e.message); }
+}
+
 // ---------- 路由与事件 ----------
 function render() {
   setTitle();
+  const adminTab = $('#tab-admin');
+  if (adminTab) adminTab.hidden = !(state.profile && state.profile.is_admin);
   document.querySelectorAll('#tabbar button').forEach(b =>
     b.classList.toggle('on', b.dataset.tab === state.tab));
   ({ entry: renderEntry, dashboard: renderDashboard, overview: renderOverview,
-     year: renderYear, settings: renderSettings })[state.tab]();
+     year: renderYear, settings: renderSettings, admin: renderAdmin })[state.tab]();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('#tabbar button').forEach(b => {
-  b.onclick = () => { state.tab = b.dataset.tab; render(); };
+  b.onclick = async () => {
+    state.tab = b.dataset.tab;
+    if (state.tab === 'admin') {
+      $('#view').innerHTML = '<div class="loading">正在加载申请列表…</div>';
+      try { await loadProfiles(); } catch (e) { toast('加载失败：' + e.message); }
+    }
+    render();
+  };
 });
 document.addEventListener('click', async e => {
+  const adminBtn = e.target.closest('[data-admin-act]');
+  if (adminBtn) {
+    adminBtn.disabled = true;
+    await adminAction(adminBtn.dataset.adminAct, adminBtn.dataset.uid);
+    return;
+  }
   const cal = e.target.closest('[data-cal]');
   if (cal) {
     const date = cal.dataset.cal;
@@ -580,6 +697,7 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'import-run': e.target.disabled = true; await runImport(); e.target.disabled = false; break;
+    case 'approval-refresh': e.target.disabled = true; await enterApp(); break;
     case 'logout': await sb.auth.signOut(); break;
   }
 });
@@ -593,19 +711,26 @@ async function boot() {
     const was = state.user && state.user.id;
     state.user = session ? session.user : null;
     if (state.user && state.user.id !== was) await enterApp();
-    if (!state.user) renderLogin();
+    if (!state.user) { state.profile = null; state.profiles = []; renderLogin(); }
   });
   if (state.user) await enterApp(); else renderLogin();
 }
 async function enterApp() {
-  $('#tabbar').hidden = false;
+  $('#tabbar').hidden = true;
   $('#view').innerHTML = '<div class="loading">正在加载你的账…</div>';
   try {
-    await loadAll(); loadEntry(); render();
+    const profile = await ensureProfile();
+    if (!profile.approved) { renderWaiting(); return; }
+    $('#tabbar').hidden = false;
+    await loadAll(); loadEntry();
+    if (state.tab === 'admin' && !profile.is_admin) state.tab = 'entry';
+    render();
   } catch (e) {
     $('#view').innerHTML = `<div class="card"><div class="section-title">加载失败</div>
       <p class="hint">${esc(e.message)}</p>
-      <p class="hint">常见原因：还没在 Supabase 里执行 supabase-schema.sql 建表，或 config.js 填错。按 README 检查后再刷新。</p></div>`;
+      <p class="hint">常见原因：还没在 Supabase 里执行 supabase-schema.sql 建表和
+      supabase-approval.sql 开通审核，或 config.js 填错。按 README 检查后再刷新。</p>
+      <div class="btn-row"><button class="btn" data-act="logout">退出登录</button></div></div>`;
   }
 }
 boot();
