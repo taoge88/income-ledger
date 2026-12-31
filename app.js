@@ -290,6 +290,7 @@ function renderEntry() {
       <div class="entry-name"><div class="nm">${esc(name)}</div>
       <div class="avg">${a != null ? '近7天均 ' + fmtMoney(a) : ''}</div></div>
       <input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00"
+        enterkeyhint="${i < state.accountNames.length - 1 ? 'next' : 'done'}"
         data-entry="${i}" value="${esc(state.entryValues[i] || '')}"></div>`;
   }).join('');
   $('#view').innerHTML = `
@@ -323,14 +324,27 @@ function renderEntry() {
       <span class="save-status" id="save-status">${esc(state.saveStatus)}</span>
       <button class="btn btn-primary" data-act="entry-save" style="padding:11px 26px;font-size:16px">保存</button>
     </div></div>`;
-  document.querySelectorAll('[data-entry]').forEach(inp => {
+  const entryInputs = [...document.querySelectorAll('[data-entry]')];
+  entryInputs.forEach((inp, idx) => {
     inp.addEventListener('input', () => {
       state.entryValues[Number(inp.dataset.entry)] = inp.value;
       $('#entry-total').textContent = money(entryTotal());
       state.saveStatus = ''; $('#save-status').textContent = '';
     });
+    inp.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const next = entryInputs[idx + 1] || $('#entry-note');
+      if (next) { next.focus(); if (next.select) next.select(); }
+    });
   });
   $('#entry-note').addEventListener('input', e => { state.entryNote = e.target.value; });
+  $('#entry-note').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const saveBtn = document.querySelector('[data-act="entry-save"]');
+    if (saveBtn) saveBtn.focus();
+  });
   $('#entry-date-picker').addEventListener('change', e => {
     if (e.target.value) { state.entryDate = e.target.value; loadEntry(); render(); }
   });
