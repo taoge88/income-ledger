@@ -126,6 +126,8 @@ textarea { min-height: 90px; resize: vertical; font-size: 14px; }
 #tabbar button { flex: 1; background: none; border: none; padding: 13px 0 11px; font-size: 15px;
   color: var(--muted); cursor: pointer; }
 #tabbar button.on { color: var(--red); font-weight: 700; }
+/* 未登录/未审批时 JS 给 #tabbar 加 hidden；上面的 display:flex 会盖掉 hidden 的默认隐藏，必须显式关掉 */
+#tabbar[hidden], #tabbar button[hidden] { display: none; }
 
 #toast { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); background: rgba(31,41,55,.92);
   color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 14px; z-index: 20; max-width: 90vw; text-align: center; }
