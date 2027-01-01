@@ -205,6 +205,15 @@ function monthDays(month) { return state.days.filter(d => d.date.startsWith(mont
 function yearDays(year) { return state.days.filter(d => d.date.startsWith(String(year))); }
 
 // ---------- 登录页 ----------
+// 防刷：登录/注册失败累计 3 次后必须过图形验证码（本地生成，免费无外部服务）。
+// 失败次数存 localStorage，刷新页面也绕不过；登录成功清零。
+const LOGIN_FAIL_KEY = 'ledger-login-fails';
+function loginFails() {
+  try { return Math.max(0, Number(localStorage.getItem(LOGIN_FAIL_KEY)) || 0); } catch (e) { return 0; }
+}
+function setLoginFails(n) {
+  try { n > 0 ? localStorage.setItem(LOGIN_FAIL_KEY, String(n)) : localStorage.removeItem(LOGIN_FAIL_KEY); } catch (e) {}
+}
 function renderLogin(msg) {
   $('#tabbar').hidden = true; setTitle();
   if (!configOk) {
@@ -220,6 +229,12 @@ function renderLogin(msg) {
     <div class="section-title">登录收益记账</div>
     <div class="field"><label>邮箱</label><input type="email" id="login-email" autocomplete="email" placeholder="you@example.com"></div>
     <div class="field"><label>密码</label><input type="password" id="login-pass" autocomplete="current-password" placeholder="至少 6 位"></div>
+    <div class="field" id="captcha-field" hidden><label>验证码（输错多次，填对才能继续）</label>
+      <div class="captcha-row">
+        <input type="text" id="login-captcha" autocomplete="off" autocapitalize="characters" placeholder="填右边4个字符">
+        <canvas id="captcha-canvas" width="120" height="44" title="点一下换一张"></canvas>
+        <button type="button" class="btn" id="btn-captcha-refresh">换一张</button>
+      </div></div>
     <div class="error" id="login-error">${esc(msg || '')}</div>
     <button class="btn btn-primary btn-block" id="btn-login">登录</button>
     <div class="btn-row"><button class="btn" id="btn-register">第一次用？注册账号</button></div>
@@ -227,24 +242,76 @@ function renderLogin(msg) {
   </div></div>`;
   const creds = () => ({ email: $('#login-email').value.trim(), password: $('#login-pass').value });
   const showErr = e => { $('#login-error').textContent = e; };
+  // 图形验证码：4 位字符画在 canvas 上（干扰线+旋转），答案只留在内存里
+  let captchaAnswer = '';
+  const drawCaptcha = () => {
+    const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    captchaAnswer = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    const cv = $('#captcha-canvas'); if (!cv) return;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#f7f5f0'; ctx.fillRect(0, 0, cv.width, cv.height);
+    for (let i = 0; i < 5; i++) {
+      ctx.strokeStyle = `hsl(${Math.random() * 360},45%,65%)`; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(Math.random() * cv.width, Math.random() * cv.height);
+      ctx.lineTo(Math.random() * cv.width, Math.random() * cv.height); ctx.stroke();
+    }
+    captchaAnswer.split('').forEach((ch, i) => {
+      ctx.save();
+      ctx.translate(18 + i * 28, 30 + (Math.random() * 6 - 3));
+      ctx.rotate(Math.random() * 0.5 - 0.25);
+      ctx.font = 'bold 26px Georgia, serif';
+      ctx.fillStyle = `hsl(${Math.random() * 360},55%,32%)`;
+      ctx.textAlign = 'center'; ctx.fillText(ch, 0, 0);
+      ctx.restore();
+    });
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = `hsl(${Math.random() * 360},45%,60%)`;
+      ctx.fillRect(Math.random() * cv.width, Math.random() * cv.height, 2, 2);
+    }
+    const inp = $('#login-captcha'); if (inp) inp.value = '';
+  };
+  const captchaNeeded = () => loginFails() >= 3;
+  const syncCaptcha = () => {
+    const need = captchaNeeded();
+    $('#captcha-field').hidden = !need;
+    if (need) drawCaptcha();
+  };
+  // 验证码没过就不发请求；错了换一张
+  const passCaptcha = () => {
+    if (!captchaNeeded()) return true;
+    const v = ($('#login-captcha').value || '').trim().toUpperCase();
+    if (v && v === captchaAnswer) return true;
+    showErr('验证码不对，填对右边4个字符再继续');
+    drawCaptcha(); $('#login-captcha').focus();
+    return false;
+  };
+  const noteFail = () => { setLoginFails(loginFails() + 1); syncCaptcha(); };
+  $('#btn-captcha-refresh').onclick = drawCaptcha;
+  $('#captcha-canvas').onclick = drawCaptcha;
+  syncCaptcha();
   $('#btn-login').onclick = async () => {
     const { email, password } = creds();
     if (!email || !password) return showErr('请填邮箱和密码');
+    if (!passCaptcha()) return;
     $('#btn-login').disabled = true;
     const { error } = await sb.auth.signInWithPassword({ email, password });
     $('#btn-login').disabled = false;
-    if (error) showErr('登录失败：' + error.message);
+    if (error) { noteFail(); showErr('登录失败：' + error.message + (captchaNeeded() ? '（已输错多次，请填验证码）' : '')); }
+    else setLoginFails(0);
   };
   $('#btn-register').onclick = async () => {
     const { email, password } = creds();
     if (!email || password.length < 6) return showErr('请填邮箱，密码至少 6 位');
+    if (!passCaptcha()) return;
     $('#btn-register').disabled = true;
     const { data, error } = await sb.auth.signUp({ email, password });
     $('#btn-register').disabled = false;
-    if (error) return showErr('注册失败：' + error.message);
+    if (error) { noteFail(); return showErr('注册失败：' + error.message + (captchaNeeded() ? '（已输错多次，请填验证码）' : '')); }
+    setLoginFails(0);
     if (!data.session) showErr('注册成功！请去邮箱点确认链接，然后回来登录。（如果不想收确认邮件，可在 Supabase 后台关闭邮箱确认，见 README）');
   };
   $('#login-pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btn-login').click(); });
+  $('#login-captcha').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btn-login').click(); });
 }
 
 // ---------- 通用片段 ----------

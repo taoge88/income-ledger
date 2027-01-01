@@ -131,6 +131,11 @@ textarea { min-height: 90px; resize: vertical; font-size: 14px; }
 
 #toast { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); background: rgba(31,41,55,.92);
   color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 14px; z-index: 20; max-width: 90vw; text-align: center; }
+/* 登录防刷验证码（输错3次后出现） */
+.captcha-row { display: flex; gap: 8px; align-items: center; }
+.captcha-row input { flex: 1 1 auto; min-width: 0; text-transform: uppercase; letter-spacing: 2px; }
+.captcha-row canvas { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: #f7f5f0; }
+.captcha-row .btn { flex: 0 0 auto; }
 .login-wrap { max-width: 420px; margin: 6vh auto 0; }
 .login-wrap .card { padding: 22px 18px; }
 .link-btn { background: none; border: none; color: var(--green2); cursor: pointer; font-size: 14px; padding: 0; }
